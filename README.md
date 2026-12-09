@@ -341,8 +341,9 @@ IDs go straight to `claude --model <id>` with no validation on this side — bog
 The wrapper auto-detects an mcp-gateway configuration at runtime and passes it to Claude Code as `--mcp-config=<path>`, making every tool your gateway exposes available in the session. Detection is purely file-existence-based; the wrapper checks these paths in order and uses the first one it finds:
 
 1. `$XDG_CONFIG_HOME/mcp-gateway/claude_config.json`
-2. `$XDG_CONFIG_HOME/mcp/mcp_servers.json`
-3. `$HOME/.mcp.json`
+2. `$HOME/.mcp.json`
+
+`~/.config/mcp/mcp_servers.json` is deliberately not on the list. That's mcp-gateway's internal config, not a Claude Code one: hand it to claude and it spawns every server itself, minus the secrets the gateway injects via `passwordCommand`. The servers that need tokens die, and the ones that don't quietly double up. The right config is a single HTTP entry named `cairn-mcp-gateway` pointing at the gateway's `/mcp` endpoint (cairn generates exactly this).
 
 If none exist, the wrapper invokes Claude Code without `--mcp-config` and produces no warning — MCP tools are optional, not required. If you keep your mcp-gateway config somewhere else, set `services.cairn-companion.mcpConfigFile` to the absolute path and the wrapper will use it exclusively, bypassing auto-detection.
 

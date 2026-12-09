@@ -180,11 +180,17 @@ in
       default = null;
       example = lib.literalExpression "\"\${config.xdg.configHome}/mcp-gateway/claude_config.json\"";
       description = ''
-        Explicit path to an mcp-gateway config file. When null (the
-        default), the wrapper auto-detects common locations at runtime:
-        `$XDG_CONFIG_HOME/mcp-gateway/claude_config.json`,
-        `$XDG_CONFIG_HOME/mcp/mcp_servers.json`, then `$HOME/.mcp.json`.
-        When set, the wrapper uses this path exclusively.
+        Explicit path to a Claude Code MCP config file (the `--mcp-config`
+        format). When null (the default), the wrapper auto-detects
+        `$XDG_CONFIG_HOME/mcp-gateway/claude_config.json`, then
+        `$HOME/.mcp.json`. When set, the wrapper uses this path exclusively.
+
+        Do NOT point this at mcp-gateway's own
+        `~/.config/mcp/mcp_servers.json`: that is the gateway's internal
+        format, and claude will spawn every server in it as a stdio child
+        without the gateway's `passwordCommand` secrets. Point it at a file
+        with one HTTP entry named `cairn-mcp-gateway` instead — the
+        anonymous deny list assumes that name.
       '';
     };
 

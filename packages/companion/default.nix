@@ -144,7 +144,6 @@ writeShellApplication {
     else
       for candidate in \
         "''${XDG_CONFIG_HOME:-$HOME/.config}/mcp-gateway/claude_config.json" \
-        "''${XDG_CONFIG_HOME:-$HOME/.config}/mcp/mcp_servers.json" \
         "$HOME/.mcp.json"
       do
         if [ -f "$candidate" ]; then
