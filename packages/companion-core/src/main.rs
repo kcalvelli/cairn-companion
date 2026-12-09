@@ -72,21 +72,26 @@ async fn main() {
     //    than a loud restart loop. Systemd will retry per the unit's
     //    Restart=on-failure.
     //
-    //    COMPANION_GATEWAY_ANONYMOUS_SERVERS (comma-separated) widens the
-    //    policy for the openai surface only: Home Assistant hands Sid the
-    //    requests it couldn't handle locally and expects Sid to call HA
-    //    back, which it can't do if HA's tools are denied.
-    let mut surface_extras: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
-    if let Ok(raw) = std::env::var("COMPANION_GATEWAY_ANONYMOUS_SERVERS") {
-        let ids: Vec<String> = raw
+    //    COMPANION_GATEWAY_ANONYMOUS_SERVERS and _BUILTINS (comma-separated)
+    //    widen the policy for the openai surface only: Home Assistant hands
+    //    Sid the requests it couldn't handle locally and expects Sid to call
+    //    HA back (servers) or look something up (WebSearch, a builtin).
+    let csv = |var: &str| -> Vec<String> {
+        std::env::var(var)
+            .unwrap_or_default()
             .split(',')
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .collect();
-        if !ids.is_empty() {
-            surface_extras.insert("openai".to_string(), ids);
-        }
+            .collect()
+    };
+    let voice = dispatcher::SurfaceExtras {
+        servers: csv("COMPANION_GATEWAY_ANONYMOUS_SERVERS"),
+        builtins: csv("COMPANION_GATEWAY_ANONYMOUS_BUILTINS"),
+    };
+    let mut surface_extras: std::collections::HashMap<String, dispatcher::SurfaceExtras> =
+        std::collections::HashMap::new();
+    if !voice.servers.is_empty() || !voice.builtins.is_empty() {
+        surface_extras.insert("openai".to_string(), voice);
     }
     let anonymous_settings = match dispatcher::build_anonymous_settings(&surface_extras).await {
         Ok(settings) => {

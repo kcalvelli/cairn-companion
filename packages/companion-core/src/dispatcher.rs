@@ -159,7 +159,7 @@ const LEGACY_STDIO_DENY: &[&str] = &[
 /// the verbs unauthenticated MUC / openai-gateway callers can reach.
 ///
 /// Default policy: deny. The list below is the audited exceptions.
-const ANONYMOUS_PUBLIC_SERVERS: &[&str] = &["github", "brave-search"];
+const ANONYMOUS_PUBLIC_SERVERS: &[&str] = &["github"];
 
 /// Test fixture used by the cfg(test) `with_command` constructor so
 /// tests don't need a real gateway running. Mirrors the production
@@ -235,14 +235,24 @@ impl AnonymousSettings {
     }
 }
 
+/// Per-surface widening of the anonymous policy.
+#[derive(Debug, Clone, Default)]
+pub struct SurfaceExtras {
+    /// Gateway server ids allowed on top of ANONYMOUS_PUBLIC_SERVERS.
+    pub servers: Vec<String>,
+    /// Built-in claude-code tools (e.g. `WebSearch`) pulled out of
+    /// BUILTIN_DENY_TOOLS and explicitly allowed.
+    pub builtins: Vec<String>,
+}
+
 /// Build the Anonymous --settings by querying the live mcp-gateway tool
 /// registry via `mcp-gw --json list` and applying the policy in
 /// `build_settings_json_from_servers`. `surface_extras` maps a surface id
-/// to servers allowed ON TOP of ANONYMOUS_PUBLIC_SERVERS for that surface
-/// only. Returns Err if mcp-gw is unreachable, exits non-zero, or returns
+/// to the servers and built-ins allowed ON TOP of the base policy for that
+/// surface only. Returns Err if mcp-gw is unreachable, exits non-zero, or returns
 /// invalid JSON. The daemon treats all three as fatal at startup.
 pub async fn build_anonymous_settings(
-    surface_extras: &HashMap<String, Vec<String>>,
+    surface_extras: &HashMap<String, SurfaceExtras>,
 ) -> Result<AnonymousSettings, AnonymousSettingsError> {
     let output = tokio::process::Command::new("mcp-gw")
         .args(["--json", "list"])
@@ -262,21 +272,23 @@ pub async fn build_anonymous_settings(
     let base: Vec<String> = ANONYMOUS_PUBLIC_SERVERS.iter().map(|s| s.to_string()).collect();
     let mut per_surface = HashMap::new();
     for (surface, extras) in surface_extras {
-        for id in extras {
+        for id in &extras.servers {
             if !servers.iter().any(|s| s.enabled && &s.id == id) {
                 warn!(%surface, server = %id, "anonymous allow names a server the gateway doesn't have enabled — nothing to allow");
             }
         }
         let mut public = base.clone();
-        public.extend(extras.iter().cloned());
+        public.extend(extras.servers.iter().cloned());
         per_surface.insert(
             surface.clone(),
-            Arc::from(build_settings_json_from_servers(&servers, &public).as_str()),
+            Arc::from(
+                build_settings_json_from_servers(&servers, &public, &extras.builtins).as_str(),
+            ),
         );
     }
 
     Ok(AnonymousSettings {
-        default: Arc::from(build_settings_json_from_servers(&servers, &base).as_str()),
+        default: Arc::from(build_settings_json_from_servers(&servers, &base, &[]).as_str()),
         per_surface,
     })
 }
@@ -292,16 +304,23 @@ pub async fn build_anonymous_settings(
 ///   - every gateway-prefixed tool whose server is enabled AND NOT public
 ///
 /// Allow list is every gateway-prefixed tool whose server is enabled AND
-/// public. This half is not optional: under `--permission-mode dontAsk`
+/// public, plus `builtins` — which are also pulled out of the deny list,
+/// since deny beats allow. This half is not optional: under `--permission-mode dontAsk`
 /// a tool that is merely absent from `deny` is still visible but refused
 /// at call time (verified against claude-code 2.1.339). With an empty
 /// allow list the "public" servers were look-don't-touch the whole time.
-fn build_settings_json_from_servers(servers: &[GatewayServer], public: &[String]) -> String {
+fn build_settings_json_from_servers(
+    servers: &[GatewayServer],
+    public: &[String],
+    builtins: &[String],
+) -> String {
     let mut deny: Vec<String> = Vec::new();
-    let mut allow: Vec<String> = Vec::new();
+    let mut allow: Vec<String> = builtins.to_vec();
 
     for t in BUILTIN_DENY_TOOLS {
-        deny.push((*t).to_string());
+        if !builtins.iter().any(|b| b == t) {
+            deny.push((*t).to_string());
+        }
     }
     for t in LEGACY_STDIO_DENY {
         deny.push((*t).to_string());
@@ -1274,7 +1293,7 @@ mod tests {
             },
         ];
 
-        let json = build_settings_json_from_servers(&servers, &["github".to_string()]);
+        let json = build_settings_json_from_servers(&servers, &["github".to_string()], &[]);
 
         // Built-ins always denied
         assert!(json.contains(r#""Bash""#));
@@ -1338,8 +1357,9 @@ mod tests {
         let base = vec!["github".to_string()];
         let voice = vec!["github".to_string(), "home-assistant".to_string()];
 
-        let default_json = build_settings_json_from_servers(&servers, &base);
-        let voice_json = build_settings_json_from_servers(&servers, &voice);
+        let default_json = build_settings_json_from_servers(&servers, &base, &[]);
+        let voice_json =
+            build_settings_json_from_servers(&servers, &voice, &["WebSearch".to_string()]);
         let ha = "mcp__cairn-mcp-gateway__home-assistant__ha_call_service";
 
         let d: serde_json::Value = serde_json::from_str(&default_json).unwrap();
@@ -1351,6 +1371,14 @@ mod tests {
         assert!(has(&o, "allow") && !has(&o, "deny"), "voice surface must allow HA");
         assert!(voice_json.contains("mcp__cairn-mcp-gateway__sentinel__reboot_host"));
         assert!(voice_json.contains(r#""Bash""#));
+
+        // WebSearch: allowed (and NOT denied) on voice, denied elsewhere.
+        let in_list = |v: &serde_json::Value, k: &str, t: &str| {
+            v["permissions"][k].as_array().unwrap().iter().any(|x| x == t)
+        };
+        assert!(in_list(&o, "allow", "WebSearch") && !in_list(&o, "deny", "WebSearch"));
+        assert!(in_list(&d, "deny", "WebSearch") && !in_list(&d, "allow", "WebSearch"));
+        assert!(in_list(&o, "deny", "WebFetch"), "only the named built-in is released");
 
         let settings = AnonymousSettings {
             default: Arc::from(default_json.as_str()),

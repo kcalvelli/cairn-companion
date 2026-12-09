@@ -885,8 +885,7 @@ in
         example = [ "home-assistant" ];
         description = ''
           mcp-gateway server ids whose tools gateway-originated turns may
-          use, on top of the daemon's built-in public set (github,
-          brave-search). Gateway turns run at Anonymous trust because the
+          use, on top of the daemon's built-in public set (github). Gateway turns run at Anonymous trust because the
           endpoint has no auth; this widens that policy for the `openai`
           surface ONLY, so XMPP MUC and friends are unaffected.
 
@@ -896,6 +895,22 @@ in
 
           Everything listed is reachable by anything that can reach
           `bindAddress`:`port`. Audit what each server's tools can do first.
+        '';
+      };
+
+      anonymousBuiltins = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "WebSearch" ];
+        description = ''
+          Built-in claude-code tools that gateway-originated turns may use.
+          Anonymous trust denies every built-in by default (Bash, Edit,
+          WebSearch, WebFetch, ...); names listed here are released for the
+          `openai` surface only and added to its allow list.
+
+          `WebSearch` is the sensible one: voice can answer "who won last
+          night" without a third-party search key. Listing `Bash` here would
+          hand a shell to anything that can reach the gateway port. Don't.
         '';
       };
 
@@ -1007,6 +1022,8 @@ in
             "COMPANION_GATEWAY_SESSION_POLICY=${cfg.gateway.openai.sessionPolicy}"
           ] ++ lib.optional (cfg.gateway.openai.enable && cfg.gateway.openai.anonymousServers != [ ])
             "COMPANION_GATEWAY_ANONYMOUS_SERVERS=${lib.concatStringsSep "," cfg.gateway.openai.anonymousServers}"
+          ++ lib.optional (cfg.gateway.openai.enable && cfg.gateway.openai.anonymousBuiltins != [ ])
+            "COMPANION_GATEWAY_ANONYMOUS_BUILTINS=${lib.concatStringsSep "," cfg.gateway.openai.anonymousBuiltins}"
           ++ lib.optionals cfg.channels.telegram.enable [
             "COMPANION_TELEGRAM_ENABLE=1"
             "COMPANION_TELEGRAM_BOT_TOKEN_FILE=${cfg.channels.telegram.botTokenFile}"
