@@ -71,10 +71,27 @@ async fn main() {
     //    dangerous tools, and a quiet partial degradation is worse
     //    than a loud restart loop. Systemd will retry per the unit's
     //    Restart=on-failure.
-    let anonymous_settings = match dispatcher::build_anonymous_settings_json().await {
-        Ok(json) => {
-            info!("anonymous deny list built from live gateway");
-            json
+    //
+    //    COMPANION_GATEWAY_ANONYMOUS_SERVERS (comma-separated) widens the
+    //    policy for the openai surface only: Home Assistant hands Sid the
+    //    requests it couldn't handle locally and expects Sid to call HA
+    //    back, which it can't do if HA's tools are denied.
+    let mut surface_extras: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    if let Ok(raw) = std::env::var("COMPANION_GATEWAY_ANONYMOUS_SERVERS") {
+        let ids: Vec<String> = raw
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !ids.is_empty() {
+            surface_extras.insert("openai".to_string(), ids);
+        }
+    }
+    let anonymous_settings = match dispatcher::build_anonymous_settings(&surface_extras).await {
+        Ok(settings) => {
+            info!(?surface_extras, "anonymous deny list built from live gateway");
+            settings
         }
         Err(e) => {
             error!(

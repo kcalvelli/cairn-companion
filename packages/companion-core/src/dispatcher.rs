@@ -175,7 +175,7 @@ struct GatewayServer {
     tools: Vec<String>,
 }
 
-/// Errors from `build_anonymous_settings_json`. Per the dispatcher's
+/// Errors from `build_anonymous_settings`. Per the dispatcher's
 /// fallback policy these are fatal at daemon startup — the daemon
 /// refuses to start rather than serve anonymous turns with a
 /// degraded/missing deny list.
@@ -206,12 +206,44 @@ impl std::error::Error for AnonymousSettingsError {
     }
 }
 
-/// Build the Anonymous --settings JSON literal by querying the live
-/// mcp-gateway tool registry via `mcp-gw --json list` and applying the
-/// policy in `build_deny_json_from_servers`. Returns Err if mcp-gw is
-/// unreachable, exits non-zero, or returns invalid JSON. The daemon
-/// treats all three as fatal at startup.
-pub async fn build_anonymous_settings_json() -> Result<String, AnonymousSettingsError> {
+/// Anonymous `--settings` JSON, resolved per surface. Most surfaces get
+/// `default`; a surface listed in `per_surface` gets its own policy with
+/// extra servers allowed (e.g. the voice surface reaching home-assistant,
+/// which is the whole point of HA handing off a request it couldn't do
+/// locally).
+#[derive(Debug, Clone)]
+pub struct AnonymousSettings {
+    default: Arc<str>,
+    per_surface: HashMap<String, Arc<str>>,
+}
+
+impl AnonymousSettings {
+    /// Settings literal for `surface_id`.
+    pub fn for_surface(&self, surface_id: &str) -> Arc<str> {
+        self.per_surface
+            .get(surface_id)
+            .cloned()
+            .unwrap_or_else(|| self.default.clone())
+    }
+
+    #[cfg(test)]
+    fn single(json: &str) -> Self {
+        Self {
+            default: Arc::from(json),
+            per_surface: HashMap::new(),
+        }
+    }
+}
+
+/// Build the Anonymous --settings by querying the live mcp-gateway tool
+/// registry via `mcp-gw --json list` and applying the policy in
+/// `build_settings_json_from_servers`. `surface_extras` maps a surface id
+/// to servers allowed ON TOP of ANONYMOUS_PUBLIC_SERVERS for that surface
+/// only. Returns Err if mcp-gw is unreachable, exits non-zero, or returns
+/// invalid JSON. The daemon treats all three as fatal at startup.
+pub async fn build_anonymous_settings(
+    surface_extras: &HashMap<String, Vec<String>>,
+) -> Result<AnonymousSettings, AnonymousSettingsError> {
     let output = tokio::process::Command::new("mcp-gw")
         .args(["--json", "list"])
         .output()
@@ -227,25 +259,46 @@ pub async fn build_anonymous_settings_json() -> Result<String, AnonymousSettings
     let servers: Vec<GatewayServer> =
         serde_json::from_slice(&output.stdout).map_err(AnonymousSettingsError::ParseFailed)?;
 
-    Ok(build_deny_json_from_servers(&servers))
+    let base: Vec<String> = ANONYMOUS_PUBLIC_SERVERS.iter().map(|s| s.to_string()).collect();
+    let mut per_surface = HashMap::new();
+    for (surface, extras) in surface_extras {
+        for id in extras {
+            if !servers.iter().any(|s| s.enabled && &s.id == id) {
+                warn!(%surface, server = %id, "anonymous allow names a server the gateway doesn't have enabled — nothing to allow");
+            }
+        }
+        let mut public = base.clone();
+        public.extend(extras.iter().cloned());
+        per_surface.insert(
+            surface.clone(),
+            Arc::from(build_settings_json_from_servers(&servers, &public).as_str()),
+        );
+    }
+
+    Ok(AnonymousSettings {
+        default: Arc::from(build_settings_json_from_servers(&servers, &base).as_str()),
+        per_surface,
+    })
 }
 
-/// Pure policy function — given a snapshot of the gateway server set,
-/// produce the Anonymous --settings JSON literal. Split out from the
-/// async builder so unit tests can exercise the policy logic without
-/// spawning mcp-gw.
+/// Pure policy function — given a snapshot of the gateway server set and
+/// the servers anonymous turns may use, produce the --settings JSON
+/// literal. Split out from the async builder so unit tests can exercise
+/// the policy logic without spawning mcp-gw.
 ///
 /// Deny list is the union of:
 ///   - BUILTIN_DENY_TOOLS — finite, hardcoded
 ///   - LEGACY_STDIO_DENY  — finite, hardcoded
-///   - every gateway-prefixed tool whose server is enabled AND whose
-///     server_id is NOT in ANONYMOUS_PUBLIC_SERVERS
-fn build_deny_json_from_servers(servers: &[GatewayServer]) -> String {
-    let mut deny: Vec<String> = Vec::with_capacity(
-        BUILTIN_DENY_TOOLS.len()
-            + LEGACY_STDIO_DENY.len()
-            + servers.iter().map(|s| s.tools.len()).sum::<usize>(),
-    );
+///   - every gateway-prefixed tool whose server is enabled AND NOT public
+///
+/// Allow list is every gateway-prefixed tool whose server is enabled AND
+/// public. This half is not optional: under `--permission-mode dontAsk`
+/// a tool that is merely absent from `deny` is still visible but refused
+/// at call time (verified against claude-code 2.1.339). With an empty
+/// allow list the "public" servers were look-don't-touch the whole time.
+fn build_settings_json_from_servers(servers: &[GatewayServer], public: &[String]) -> String {
+    let mut deny: Vec<String> = Vec::new();
+    let mut allow: Vec<String> = Vec::new();
 
     for t in BUILTIN_DENY_TOOLS {
         deny.push((*t).to_string());
@@ -258,20 +311,19 @@ fn build_deny_json_from_servers(servers: &[GatewayServer]) -> String {
         if !server.enabled {
             continue;
         }
-        if ANONYMOUS_PUBLIC_SERVERS.contains(&server.id.as_str()) {
-            continue;
-        }
+        let bucket = if public.iter().any(|p| p == &server.id) {
+            &mut allow
+        } else {
+            &mut deny
+        };
         for tool in &server.tools {
-            deny.push(format!(
-                "mcp__cairn-mcp-gateway__{}__{}",
-                server.id, tool
-            ));
+            bucket.push(format!("mcp__cairn-mcp-gateway__{}__{}", server.id, tool));
         }
     }
 
     serde_json::json!({
         "permissions": {
-            "allow": [],
+            "allow": allow,
             "deny": deny,
         }
     })
@@ -372,7 +424,7 @@ pub struct Dispatcher {
     /// the live mcp-gateway tool registry. Owner-tier turns use
     /// `--permission-mode bypassPermissions` instead and don't read
     /// this field.
-    anonymous_settings_json: Arc<str>,
+    anonymous_settings: AnonymousSettings,
     /// Workspace directory. Used as `current_dir` for spawned companion
     /// processes so Claude Code's project memory lands in a stable,
     /// known slug path regardless of which surface triggered the turn.
@@ -391,12 +443,12 @@ pub struct Dispatcher {
 impl Dispatcher {
     /// Construct a production dispatcher. The caller is responsible
     /// for building the anonymous deny list (typically via
-    /// `build_anonymous_settings_json` at startup) and handing it in.
+    /// `build_anonymous_settings` at startup) and handing it in.
     /// Failure to build the deny list is a fatal startup error per
     /// the dispatcher's fallback policy — see main.rs.
     pub fn new(
         store: SessionStore,
-        anonymous_settings_json: String,
+        anonymous_settings: AnonymousSettings,
         workspace_dir: PathBuf,
         model_config: ModelConfig,
     ) -> Self {
@@ -407,7 +459,7 @@ impl Dispatcher {
             companion_cmd: "companion".into(),
             subprocess_env: HashMap::new(),
             broadcast_tx,
-            anonymous_settings_json: Arc::from(anonymous_settings_json.as_str()),
+            anonymous_settings,
             workspace_dir,
             model_config: Arc::new(model_config),
             health: Arc::new(HealthRegistry::default()),
@@ -466,7 +518,7 @@ impl Dispatcher {
             companion_cmd: cmd.into(),
             subprocess_env: env,
             broadcast_tx,
-            anonymous_settings_json: Arc::from(TEST_ANONYMOUS_SETTINGS_JSON),
+            anonymous_settings: AnonymousSettings::single(TEST_ANONYMOUS_SETTINGS_JSON),
             workspace_dir,
             model_config: Arc::new(model_config),
             health: Arc::new(HealthRegistry::default()),
@@ -494,7 +546,7 @@ impl Dispatcher {
         let cmd = self.companion_cmd.clone();
         let env = self.subprocess_env.clone();
         let broadcast_tx = self.broadcast_tx.clone();
-        let anon_settings = self.anonymous_settings_json.clone();
+        let anon_settings = self.anonymous_settings.for_surface(&req.surface_id);
         let workspace = self.workspace_dir.clone();
         let model_config = self.model_config.clone();
 
@@ -573,7 +625,7 @@ impl Dispatcher {
         //
         // The Anonymous deny list is built once at daemon startup by
         // querying the live mcp-gateway tool registry — see
-        // `build_anonymous_settings_json` and the policy constants at
+        // `build_anonymous_settings` and the policy constants at
         // the top of this file.
         //
         // Note: `companion` resolves via the daemon's systemd PATH
@@ -1222,7 +1274,7 @@ mod tests {
             },
         ];
 
-        let json = build_deny_json_from_servers(&servers);
+        let json = build_settings_json_from_servers(&servers, &["github".to_string()]);
 
         // Built-ins always denied
         assert!(json.contains(r#""Bash""#));
@@ -1238,8 +1290,13 @@ mod tests {
 
         // Public servers NOT in deny list (they go through the gateway
         // but anonymous turns can use them)
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert!(
-            !json.contains("mcp__cairn-mcp-gateway__github__create_pull_request"),
+            !parsed["permissions"]["deny"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x == "mcp__cairn-mcp-gateway__github__create_pull_request"),
             "github tools must NOT appear in anonymous deny list"
         );
 
@@ -1252,9 +1309,55 @@ mod tests {
         // OAuth shims always denied
         assert!(json.contains("mcp__claude_ai_Gmail__authenticate"));
 
-        // Allow list is empty (dontAsk + empty allow = deny everything
-        // claude doesn't already know about)
-        assert!(json.contains(r#""allow":[]"#));
+        // Public servers' tools are explicitly ALLOWED — dontAsk refuses
+        // anything not on the allow list, deny or no deny.
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let allow: Vec<&str> = v["permissions"]["allow"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap())
+            .collect();
+        assert_eq!(allow, vec!["mcp__cairn-mcp-gateway__github__create_pull_request"]);
+    }
+
+    #[test]
+    fn per_surface_extras_allow_only_that_surface() {
+        let servers = vec![
+            GatewayServer {
+                id: "home-assistant".into(),
+                enabled: true,
+                tools: vec!["ha_call_service".into()],
+            },
+            GatewayServer {
+                id: "sentinel".into(),
+                enabled: true,
+                tools: vec!["reboot_host".into()],
+            },
+        ];
+        let base = vec!["github".to_string()];
+        let voice = vec!["github".to_string(), "home-assistant".to_string()];
+
+        let default_json = build_settings_json_from_servers(&servers, &base);
+        let voice_json = build_settings_json_from_servers(&servers, &voice);
+        let ha = "mcp__cairn-mcp-gateway__home-assistant__ha_call_service";
+
+        let d: serde_json::Value = serde_json::from_str(&default_json).unwrap();
+        let o: serde_json::Value = serde_json::from_str(&voice_json).unwrap();
+        let has = |v: &serde_json::Value, k: &str| {
+            v["permissions"][k].as_array().unwrap().iter().any(|x| x == ha)
+        };
+        assert!(has(&d, "deny") && !has(&d, "allow"), "default surface must deny HA");
+        assert!(has(&o, "allow") && !has(&o, "deny"), "voice surface must allow HA");
+        assert!(voice_json.contains("mcp__cairn-mcp-gateway__sentinel__reboot_host"));
+        assert!(voice_json.contains(r#""Bash""#));
+
+        let settings = AnonymousSettings {
+            default: Arc::from(default_json.as_str()),
+            per_surface: HashMap::from([("openai".to_string(), Arc::from(voice_json.as_str()))]),
+        };
+        assert_eq!(&*settings.for_surface("openai"), voice_json.as_str());
+        assert_eq!(&*settings.for_surface("xmpp"), default_json.as_str());
     }
 
     #[tokio::test]

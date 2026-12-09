@@ -879,6 +879,26 @@ in
         '';
       };
 
+      anonymousServers = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "home-assistant" ];
+        description = ''
+          mcp-gateway server ids whose tools gateway-originated turns may
+          use, on top of the daemon's built-in public set (github,
+          brave-search). Gateway turns run at Anonymous trust because the
+          endpoint has no auth; this widens that policy for the `openai`
+          surface ONLY, so XMPP MUC and friends are unaffected.
+
+          The canonical use: Home Assistant hands Sid the voice requests it
+          couldn't resolve locally ("make it warmer downstairs") and expects
+          Sid to call HA back. That needs `home-assistant` here.
+
+          Everything listed is reachable by anything that can reach
+          `bindAddress`:`port`. Audit what each server's tools can do first.
+        '';
+      };
+
       sessionPolicy = lib.mkOption {
         type = lib.types.enum [ "per-conversation-id" "single-session" "ephemeral" ];
         default = "per-conversation-id";
@@ -985,7 +1005,9 @@ in
             "COMPANION_GATEWAY_BIND=${cfg.gateway.openai.bindAddress}"
             "COMPANION_GATEWAY_MODEL=${cfg.gateway.openai.modelName}"
             "COMPANION_GATEWAY_SESSION_POLICY=${cfg.gateway.openai.sessionPolicy}"
-          ] ++ lib.optionals cfg.channels.telegram.enable [
+          ] ++ lib.optional (cfg.gateway.openai.enable && cfg.gateway.openai.anonymousServers != [ ])
+            "COMPANION_GATEWAY_ANONYMOUS_SERVERS=${lib.concatStringsSep "," cfg.gateway.openai.anonymousServers}"
+          ++ lib.optionals cfg.channels.telegram.enable [
             "COMPANION_TELEGRAM_ENABLE=1"
             "COMPANION_TELEGRAM_BOT_TOKEN_FILE=${cfg.channels.telegram.botTokenFile}"
             "COMPANION_TELEGRAM_ALLOWED_USERS=${lib.concatMapStringsSep "," toString cfg.channels.telegram.allowedUsers}"
