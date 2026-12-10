@@ -92,6 +92,13 @@ let
   };
 in
 {
+  imports = [
+    (lib.mkRemovedOptionModule [ "services" "cairn-companion" "channels" "telegram" ] ''
+      The Telegram adapter is gone. Its bot token leaked and nobody used it.
+      Use services.cairn-companion.channels.discord instead.
+    '')
+  ];
+
   options.services.cairn-companion = {
     enable = lib.mkEnableOption "cairn-companion Tier 0 wrapper around Claude Code";
 
@@ -472,62 +479,6 @@ in
       };
     };
 
-    channels.telegram = {
-      enable = lib.mkEnableOption "Telegram channel adapter inside the companion daemon";
-
-      botTokenFile = lib.mkOption {
-        type = lib.types.path;
-        description = ''
-          Path to a file containing the Telegram bot token (one line,
-          no trailing newline). Compatible with agenix-managed secrets.
-        '';
-        example = lib.literalExpression "/run/agenix/telegram-bot-token";
-      };
-
-      allowedUsers = lib.mkOption {
-        type = lib.types.listOf lib.types.int;
-        default = [ ];
-        description = ''
-          List of Telegram user IDs allowed to message the bot.
-          Empty list means nobody gets through — deny by default.
-          Find your user ID by messaging @userinfobot on Telegram.
-        '';
-        example = [ 123456789 ];
-      };
-
-      mentionOnly = lib.mkOption {
-        type = lib.types.bool;
-        default = false;
-        description = ''
-          When true, the bot only responds in group chats when
-          @mentioned. Private messages are always handled regardless
-          of this setting.
-        '';
-      };
-
-      streamMode = lib.mkOption {
-        type = lib.types.enum [ "single_message" "multi_message" ];
-        default = "single_message";
-        description = ''
-          How to render streaming responses.
-          `single_message`: edit a single message in place as chunks arrive.
-          `multi_message`: collect full response, split at 4096-char boundaries.
-        '';
-      };
-
-      model = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        example = "claude-haiku-4-5-20251001";
-        description = ''
-          Claude model id used for Telegram turns. Overrides
-          `daemon.defaultModel`. `null` means fall back to the daemon
-          default (or, if that is also null, claude-code's own default).
-          Passed verbatim to `claude --model`.
-        '';
-      };
-    };
-
     channels.xmpp = {
       enable = lib.mkEnableOption "XMPP channel adapter inside the companion daemon";
 
@@ -577,7 +528,7 @@ in
         default = [ ];
         description = ''
           Bare JIDs allowed to DM the bot. Empty list means nobody gets
-          through — deny by default, matching the telegram channel.
+          through — deny by default, same as every other channel.
         '';
         example = [ "keith@chat.example.org" ];
       };
@@ -615,8 +566,7 @@ in
         default = true;
         description = ''
           When true, the bot only responds in MUC rooms when explicitly
-          addressed by nick. **Inverted from telegram's default** (false)
-          because high-volume household rooms like xojabo would otherwise
+          addressed by nick, because high-volume household rooms like xojabo would otherwise
           burn tokens on every message.
         '';
       };
@@ -939,10 +889,6 @@ in
           message = "services.cairn-companion.tui requires daemon.enable — the TUI talks to the daemon via D-Bus";
         }
         {
-          assertion = cfg.channels.telegram.enable -> cfg.daemon.enable;
-          message = "services.cairn-companion.channels.telegram requires daemon.enable — the adapter runs inside the daemon";
-        }
-        {
           assertion = cfg.channels.xmpp.enable -> cfg.daemon.enable;
           message = "services.cairn-companion.channels.xmpp requires daemon.enable — the adapter runs inside the daemon";
         }
@@ -1024,13 +970,7 @@ in
             "COMPANION_GATEWAY_ANONYMOUS_SERVERS=${lib.concatStringsSep "," cfg.gateway.openai.anonymousServers}"
           ++ lib.optional (cfg.gateway.openai.enable && cfg.gateway.openai.anonymousBuiltins != [ ])
             "COMPANION_GATEWAY_ANONYMOUS_BUILTINS=${lib.concatStringsSep "," cfg.gateway.openai.anonymousBuiltins}"
-          ++ lib.optionals cfg.channels.telegram.enable [
-            "COMPANION_TELEGRAM_ENABLE=1"
-            "COMPANION_TELEGRAM_BOT_TOKEN_FILE=${cfg.channels.telegram.botTokenFile}"
-            "COMPANION_TELEGRAM_ALLOWED_USERS=${lib.concatMapStringsSep "," toString cfg.channels.telegram.allowedUsers}"
-            "COMPANION_TELEGRAM_MENTION_ONLY=${if cfg.channels.telegram.mentionOnly then "1" else "0"}"
-            "COMPANION_TELEGRAM_STREAM_MODE=${cfg.channels.telegram.streamMode}"
-          ] ++ lib.optionals cfg.channels.xmpp.enable [
+          ++ lib.optionals cfg.channels.xmpp.enable [
             "COMPANION_XMPP_ENABLE=1"
             "COMPANION_XMPP_JID=${cfg.channels.xmpp.jid}"
             "COMPANION_XMPP_PASSWORD_FILE=${cfg.channels.xmpp.passwordFile}"
@@ -1073,8 +1013,6 @@ in
             "COMPANION_MODEL_DISCORD=${cfg.channels.discord.model}"
           ++ lib.optional (cfg.channels.email.model != null)
             "COMPANION_MODEL_EMAIL=${cfg.channels.email.model}"
-          ++ lib.optional (cfg.channels.telegram.model != null)
-            "COMPANION_MODEL_TELEGRAM=${cfg.channels.telegram.model}"
           ++ lib.optional (cfg.channels.xmpp.model != null)
             "COMPANION_MODEL_XMPP=${cfg.channels.xmpp.model}";
         };

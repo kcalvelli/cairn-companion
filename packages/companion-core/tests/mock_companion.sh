@@ -16,6 +16,9 @@
 #              to $MOCK_ARGV_FILE. Used by the trust-level regression
 #              tests to assert the dispatcher passed --permission-mode
 #              dontAsk and the right --settings JSON.
+#   env      — like normal, but FIRST writes every COMPANION_* channel
+#              context var (KEY=VALUE per line, sorted) to $MOCK_ENV_FILE.
+#              Used to assert the dispatcher lowers ChannelContext.
 
 MODE="${MOCK_MODE:-normal}"
 SESSION_ID="${MOCK_SESSION_ID:-deadbeef-1234-5678-9abc-def012345678}"
@@ -66,6 +69,14 @@ case "$MODE" in
     echo '{"type":"system","subtype":"init","session_id":"'"$SESSION_ID"'","model":"claude-sonnet-4-20250514"}'
     echo '{"type":"assistant","message":{"content":[{"text":"argv mock"}]}}'
     echo '{"type":"result","subtype":"success","result":"argv mock"}'
+    ;;
+  env)
+    if [ -n "$MOCK_ENV_FILE" ]; then
+      env | grep -E '^COMPANION_(SURFACE|TRUST|PLACE|SENDER|EPHEMERAL)=' | sort > "$MOCK_ENV_FILE"
+    fi
+    echo '{"type":"system","subtype":"init","session_id":"'"$SESSION_ID"'","model":"claude-sonnet-4-20250514"}'
+    echo '{"type":"assistant","message":{"content":[{"text":"env mock"}]}}'
+    echo '{"type":"result","subtype":"success","result":"env mock"}'
     ;;
   partial)
     echo '{"type":"system","subtype":"init","session_id":"'"$SESSION_ID"'","model":"claude-sonnet-4-20250514"}'

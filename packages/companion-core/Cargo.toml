@@ -18,7 +18,6 @@ sd-notify = "0.4"
 axum = "0.8"
 tokio-stream = "0.1"
 uuid = { version = "1", features = ["v4"] }
-teloxide = { version = "0.13", default-features = false, features = ["macros", "rustls"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tokio-xmpp = "5"
 xmpp-parsers = "0.22"

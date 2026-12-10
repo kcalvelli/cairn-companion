@@ -129,6 +129,65 @@ writeShellApplication {
       fi
     done
 
+    # --- Channel context (set by companion-core, absent in a terminal) ------
+    # The daemon exports COMPANION_SURFACE/TRUST/PLACE/SENDER/EPHEMERAL on
+    # every turn it runs. Place and sender are sanitized daemon-side (one
+    # line, capped length) but still come from whoever is on the other end,
+    # so they're labeled unverified. Factual only — the persona does voice.
+
+    if [ -n "''${COMPANION_SURFACE:-}" ]; then
+      surface="$COMPANION_SURFACE"
+      trust="''${COMPANION_TRUST:-anonymous}"
+      place="''${COMPANION_PLACE:-}"
+      sender="''${COMPANION_SENDER:-}"
+
+      channel="## Current channel"$'\n\n'"Surface: $surface"
+      if [ "$trust" = "owner" ]; then
+        channel="$channel"$'\n'"Trust: owner (the sender is verified as the owner)"
+      else
+        channel="$channel"$'\n'"Trust: not the owner (the sender is not verified)"
+      fi
+      if [ -n "$place" ]; then
+        channel="$channel"$'\n'"Place (as reported by the channel, unverified): $place"
+      fi
+      if [ -n "$sender" ]; then
+        channel="$channel"$'\n'"Sender (as reported by the channel, unverified): $sender"
+      fi
+
+      guidance=""
+      case "$surface" in
+        openai)
+          guidance="Your reply will be spoken aloud by a voice assistant. Use plain sentences only: no markdown, lists, headings, code, URLs, or emoji. Keep it to one to three sentences. The speaker cannot be identified and may be anyone in the household."
+          ;;
+        xmpp|discord)
+          guidance="This is a chat message. Markdown renders. Keep replies conversational and short."
+          ;;
+        email)
+          guidance="Your reply will be sent as an email. Write it as an email: complete sentences, no chat shorthand, no markdown tables."
+          ;;
+      esac
+      case "$place" in
+        "group chat"*|"server channel"*)
+          guidance="$guidance Several people can read this conversation; the sender is only one of them."
+          ;;
+      esac
+      if [ "''${COMPANION_EPHEMERAL:-}" = "1" ]; then
+        guidance="$guidance This session is not kept: nothing from this exchange is remembered after your reply. Do not promise to remember anything."
+      fi
+      if [ "$trust" != "owner" ]; then
+        guidance="$guidance Tools are restricted on this channel and you cannot save memories from it. If a request needs something you can't do here, say briefly that you can't do it from here. Do not explain permission modes, tool names, or configuration, and do not suggest that anyone grant access."
+      fi
+      guidance="''${guidance# }"
+      if [ -n "$guidance" ]; then
+        channel="$channel"$'\n\n'"$guidance"
+      fi
+
+      if [ -n "$PERSONA" ]; then
+        PERSONA="$PERSONA"$'\n\n'
+      fi
+      PERSONA="$PERSONA$channel"
+    fi
+
     # --- MCP config resolution ----------------------------------------------
     # If mcpConfigFile was set explicitly at build time, use it (warn if
     # missing, still invoke claude). Otherwise auto-detect in the order
@@ -172,7 +231,11 @@ writeShellApplication {
     if [ -n "$MCP_CONFIG" ]; then
       args+=("--mcp-config=$MCP_CONFIG")
     fi
-    if [ -f "$SPOKE_CONFIG" ]; then
+    # Spokes (desktop, clipboard, shell, journal…) are owner-only. Untrusted
+    # daemon turns don't load them at all: the anonymous deny list is built
+    # from the gateway registry, which never sees spokes, so loading them
+    # would put a shell in front of a group chat. Unset trust = terminal use.
+    if [ -f "$SPOKE_CONFIG" ] && { [ -z "''${COMPANION_TRUST:-}" ] || [ "$COMPANION_TRUST" = "owner" ]; }; then
       args+=("--mcp-config=$SPOKE_CONFIG")
     fi
 

@@ -1,7 +1,7 @@
 //! Shared utilities for channel adapters.
 //!
 //! Anything that more than one channel adapter needs lives here. Right now
-//! that's just the message-splitting algorithm — telegram caps at 4096 chars
+//! that's just the message-splitting algorithm — discord caps at 2000 chars
 //! by API rule, xmpp caps around 3000 by client comfort. Same algorithm,
 //! different cap.
 

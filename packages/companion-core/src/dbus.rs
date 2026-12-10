@@ -12,7 +12,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::{interface, Connection};
 use tracing::{info, warn};
 
-use crate::dispatcher::{Dispatcher, TrustLevel, TurnEvent, TurnRequest};
+use crate::dispatcher::{ChannelContext, Dispatcher, TrustLevel, TurnEvent, TurnRequest};
 
 /// Shared daemon state accessible from the D-Bus interface.
 pub struct CompanionInterface {
@@ -185,6 +185,7 @@ impl CompanionInterface {
             message_text: message.to_string(),
             trust: TrustLevel::Owner,
             model: None,
+            context: ChannelContext::default(),
         };
 
         self.in_flight.fetch_add(1, Ordering::Relaxed);
@@ -237,6 +238,7 @@ impl CompanionInterface {
             message_text: message.to_string(),
             trust: TrustLevel::Owner,
             model: None,
+            context: ChannelContext::default(),
         };
 
         let mut rx = self.dispatcher.dispatch(req).await;

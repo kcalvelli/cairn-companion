@@ -32,14 +32,14 @@ use xmpp_parsers::message_correct::Replace;
 use xmpp_parsers::muc::muc::{History, Muc};
 use xmpp_parsers::presence::{Presence, Show as PresenceShow, Type as PresenceType};
 
-use crate::dispatcher::{Dispatcher, TrustLevel, TurnEvent, TurnRequest};
+use crate::dispatcher::{ChannelContext, Dispatcher, TrustLevel, TurnEvent, TurnRequest};
 use crate::health::ChannelState;
 
 use connector::{build_tls_config, Connector};
 
 /// Minimum gap between XEP-0308 correction stanzas during a streaming
-/// turn. Mirrors telegram's edit-message rate (`channels::telegram::
-/// EDIT_THROTTLE`) so the streaming feel is consistent across surfaces.
+/// turn. Mirrors discord's edit-message rate (`channels::discord::
+/// EDIT_INTERVAL`) so the streaming feel is consistent across surfaces.
 /// Faster than this and partial-support clients (anyone who renders
 /// corrections as N separate messages instead of in-place) get spammed;
 /// slower and the streaming stops feeling like streaming.
@@ -77,7 +77,7 @@ const MAX_REPLAY_AGE: Duration = Duration::from_secs(30);
 
 /// How to render streaming responses on XMPP.
 ///
-/// Mirrors [`crate::channels::telegram::StreamMode`] in shape but the
+/// Mirrors the discord adapter's stream mode in shape but the
 /// underlying mechanism is different: SingleMessage uses XEP-0308 Last
 /// Message Correction (replace stanzas) instead of native message edits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -717,6 +717,11 @@ async fn handle_chat_message(
         message_text: body,
         trust: TrustLevel::Owner,
         model: None,
+        context: ChannelContext {
+            place: Some("direct message".into()),
+            sender: Some(sender_bare.to_string()),
+            ephemeral: false,
+        },
     };
     let rx = dispatcher.dispatch(turn_req).await;
 
@@ -892,6 +897,11 @@ async fn handle_groupchat_message(
         message_text: dispatch_body,
         trust: TrustLevel::Anonymous,
         model: None,
+        context: ChannelContext {
+            place: Some(format!("group chat room {room_bare}")),
+            sender: Some(sender_nick.to_string()),
+            ephemeral: false,
+        },
     };
     let rx = dispatcher.dispatch(turn_req).await;
 

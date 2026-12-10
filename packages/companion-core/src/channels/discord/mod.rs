@@ -21,7 +21,7 @@ use tokio::sync::Notify;
 use tracing::{debug, error, info, warn};
 
 use crate::channels::util::split_message;
-use crate::dispatcher::{Dispatcher, TrustLevel, TurnEvent, TurnRequest};
+use crate::dispatcher::{ChannelContext, Dispatcher, TrustLevel, TurnEvent, TurnRequest};
 use crate::health::ChannelState;
 
 use config::StreamMode;
@@ -107,7 +107,12 @@ impl Handler {
             return;
         }
 
-        self.dispatch_and_respond(ctx, msg.channel_id, &conversation_id, &text, trust)
+        let context = ChannelContext {
+            place: Some("direct message".into()),
+            sender: Some(msg.author.name.clone()),
+            ephemeral: false,
+        };
+        self.dispatch_and_respond(ctx, msg.channel_id, &conversation_id, &text, trust, context)
             .await;
     }
 
@@ -162,6 +167,11 @@ impl Handler {
             &conversation_id,
             &text,
             TrustLevel::Anonymous,
+            ChannelContext {
+                place: Some(format!("server channel {}", msg.channel_id.get())),
+                sender: Some(msg.author.name.clone()),
+                ephemeral: false,
+            },
         )
         .await;
     }
@@ -173,6 +183,7 @@ impl Handler {
         conversation_id: &str,
         text: &str,
         trust: TrustLevel,
+        context: ChannelContext,
     ) {
         let turn_req = TurnRequest {
             surface_id: "discord".into(),
@@ -180,6 +191,7 @@ impl Handler {
             message_text: text.to_string(),
             trust,
             model: None,
+            context,
         };
 
         let mut rx = self.dispatcher.dispatch(turn_req).await;

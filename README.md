@@ -10,7 +10,7 @@ cairn-companion is a thin wrapper that gives Claude Code three things it doesn't
 
 1. **A persistent persona.** Response-format rules, user context, and (optionally) a full character voice that the agent adopts in every session. Your agent feels like the same person every time, not a stateless assistant.
 2. **A home on your filesystem.** A workspace directory for memory, reference data, and long-lived state that the agent can read, write, and evolve across sessions.
-3. **A path to distributed agency.** Optional tiers add a persistent daemon, channel adapters (Telegram/Discord/email/XMPP), a terminal dashboard, and — ultimately — multi-machine tool routing so the agent can act on whichever machine you're currently using.
+3. **A path to distributed agency.** Optional tiers add a persistent daemon, channel adapters (Discord/email/XMPP), a terminal dashboard, and — ultimately — multi-machine tool routing so the agent can act on whichever machine you're currently using.
 
 ## What this is NOT
 
@@ -35,14 +35,14 @@ cairn-companion ships in opt-in tiers. You can stop at any tier and still have a
 | Tier | What you get | What runs |
 |------|--------------|-----------|
 | **0 — Shell wrapper** | A `companion` command that runs Claude with your persona files and workspace pre-loaded | Nothing persistent. Just a binary. |
-| **1 — Single-machine daemon** | Persistent sessions, channel adapters (Telegram/Discord/email/XMPP), CLI with subcommands, TUI dashboard | A user-level systemd daemon |
+| **1 — Single-machine daemon** | Persistent sessions, channel adapters (Discord/email/XMPP), CLI with subcommands, TUI dashboard | A user-level systemd daemon |
 | **2 — Distributed agency** | The agent can act on whichever machine you're currently using via per-host spoke tools over Tailscale, with shared memory synced across the fleet | Per-host gateway + spoke tools, plus Syncthing-based memory sync |
 
 See [ROADMAP.md](./ROADMAP.md) for the full build order and which OpenSpec proposals ship each tier.
 
 ## Getting started
 
-> **Tier 0, Tier 1, and Tier 2 are all live.** The `companion` wrapper, the home-manager module, and the default character-free persona work today. The Tier 1 daemon (`companion-core`) ships a systemd user service, D-Bus control plane, persistent session routing, streaming support, an OpenAI-compatible HTTP gateway for Home Assistant voice integration, a Rust CLI client, a ratatui TUI dashboard, and **all four channel adapters: Telegram, XMPP, email, and Discord**. Tier 2 ships seven local MCP spoke tools (notify, screenshot, clipboard, journal, apps, niri, shell), HTTP-transport spokes that work across the fleet over Tailscale, and Syncthing-based memory sync that gives the companion a shared persistent memory across machines. A handful of CLI subcommands and TUI panels remain deferred by design. Layering your own character on top is covered in [Authoring a persona](#authoring-a-persona) below. See [ROADMAP.md](./ROADMAP.md) for current status.
+> **Tier 0, Tier 1, and Tier 2 are all live.** The `companion` wrapper, the home-manager module, and the default character-free persona work today. The Tier 1 daemon (`companion-core`) ships a systemd user service, D-Bus control plane, persistent session routing, streaming support, an OpenAI-compatible HTTP gateway for Home Assistant voice integration, a Rust CLI client, a ratatui TUI dashboard, and **three channel adapters: XMPP, email, and Discord**. Tier 2 ships seven local MCP spoke tools (notify, screenshot, clipboard, journal, apps, niri, shell), HTTP-transport spokes that work across the fleet over Tailscale, and Syncthing-based memory sync that gives the companion a shared persistent memory across machines. A handful of CLI subcommands and TUI panels remain deferred by design. Layering your own character on top is covered in [Authoring a persona](#authoring-a-persona) below. See [ROADMAP.md](./ROADMAP.md) for current status.
 
 Adding cairn-companion to a NixOS + home-manager system looks like this:
 
@@ -138,7 +138,7 @@ The daemon-independent checks (spokes, workspace, persona) run even when the dae
 ✓ OK    daemon     companion-core v0.1.0, up 2h6m
 ✓ OK    sessions   32 session(s), 32 active
 ✓ OK    channels   2 enabled
-    ✓ OK    telegram   connected
+    ✓ OK    discord    connected
     ! WARN  email      reconnecting — connection refused
 ! WARN  spokes     5/14 spoke(s) unreachable
     ✓ OK    companion-shell        http://localhost:18790/mcp (2ms)
@@ -203,21 +203,12 @@ No authentication — Tailscale network trust is the access boundary, same as ev
 
 ### Channel adapters
 
-When the daemon is running, channel adapters let outside-the-terminal surfaces talk to the companion the same way the CLI does — they all dispatch through the same session router. Each adapter is opt-in and runs as an async task inside `companion-core`. Today the daemon ships four: **Telegram** (long-poll bot via teloxide), **XMPP** (native client for self-hosted Prosody/ejabberd via tokio-xmpp), **email** (IMAP poll + SMTP via async-imap + lettre, with RFC 5322 thread-root session keying), and **Discord** (Gateway WebSocket + REST via serenity, with DM and guild channel support).
+When the daemon is running, channel adapters let outside-the-terminal surfaces talk to the companion the same way the CLI does — they all dispatch through the same session router. Each adapter is opt-in and runs as an async task inside `companion-core`. Today the daemon ships three: **XMPP** (native client for self-hosted Prosody/ejabberd via tokio-xmpp), **email** (IMAP poll + SMTP via async-imap + lettre, with RFC 5322 thread-root session keying), and **Discord** (Gateway WebSocket + REST via serenity, with DM and guild channel support).
 
 ```nix
 services.cairn-companion = {
   enable = true;
   daemon.enable = true;
-
-  # Telegram bot
-  channels.telegram = {
-    enable = true;
-    botTokenFile = "/run/agenix/telegram-bot-token";
-    allowedUsers = [ 123456789 ];           # Telegram user IDs (deny by default)
-    mentionOnly = false;                    # group chats only — DMs always handled
-    streamMode = "single_message";          # edit-in-place via Telegram message edits
-  };
 
   # XMPP client (DMs working today; MUC support is on the way)
   channels.xmpp = {
@@ -271,7 +262,6 @@ services.cairn-companion = {
   # Per-channel overrides — each takes precedence over daemon.defaultModel.
   channels.email.model    = "claude-haiku-4-5-20251001";
   channels.discord.model  = null;  # stays on default
-  channels.telegram.model = null;
   channels.xmpp.model     = null;
 
   # The OpenAI gateway has TWO model fields:
@@ -295,23 +285,20 @@ IDs go straight to `claude --model <id>` with no validation on this side — bog
 
 **Shared design rules across all channel adapters:**
 
-- **Empty allowlist = deny everyone (or Anonymous trust).** There is no implicit-trust mode. Telegram and Discord use numeric user IDs; XMPP uses bare JIDs; email uses addresses. If you forget the allowlist, the bot connects but everyone gets Anonymous trust at best.
-- **Sessions are keyed by `(surface_id, conversation_id)`.** A given human gets a continuous session per channel — but Telegram, XMPP, Discord, and email are separate sessions by design, because the same person on different channels often *means* different things in each.
-- **Three commands across all adapters:** `new` resets the session, `status` reports session state, `help` lists them. Telegram uses the `/` prefix (Telegram registers commands server-side). XMPP, Discord, and email use `!` because their clients intercept `/` locally.
+- **Empty allowlist = deny everyone (or Anonymous trust).** There is no implicit-trust mode. Discord uses numeric user IDs; XMPP uses bare JIDs; email uses addresses. If you forget the allowlist, the bot connects but everyone gets Anonymous trust at best.
+- **Sessions are keyed by `(surface_id, conversation_id)`.** A given human gets a continuous session per channel — but XMPP, Discord, and email are separate sessions by design, because the same person on different channels often *means* different things in each.
+- **Three commands across all adapters:** `new` resets the session, `status` reports session state, `help` lists them. All three use the `!` prefix because their clients intercept `/` locally.
 - **Unrecognized commands get a deflection reply,** not a forward to the dispatcher. This prevents Claude Code skill leakage from typos like `/skil` or `!skil`.
-- **`streamMode = "single_message"` is the default for all.** Telegram uses native message edits. XMPP uses XEP-0308 Last Message Correction. Discord uses message edits via the REST API. `multi_message` collects the full response and splits it: 4096 chars for Telegram, ~3000 chars for XMPP, 2000 chars for Discord.
+- **`streamMode = "single_message"` is the default for all.** XMPP uses XEP-0308 Last Message Correction. Discord uses message edits via the REST API. `multi_message` collects the full response and splits it: ~3000 chars for XMPP, 2000 chars for Discord.
 - **All adapters reconnect with backoff** if the upstream service goes away.
-
-**Telegram-specific notes:**
-
-- One bot token = one long-poller, so the adapter is single-host (run it on whichever machine the bot belongs on). The daemon does not support running two adapters against the same token.
-- `mentionOnly = true` only affects group chats; private DMs are always handled regardless of the setting.
+- **The companion is told where it is.** Every daemon turn sets `COMPANION_SURFACE`, `COMPANION_TRUST`, `COMPANION_PLACE`, `COMPANION_SENDER` and `COMPANION_EPHEMERAL` on the subprocess. The wrapper turns them into a `## Current channel` section of the system prompt: the surface, whether the sender is the verified owner, the place and sender as reported (labeled unverified, flattened to one line and capped at 80 chars daemon-side), plus short surface guidance. Voice is spoken with no markdown. Group rooms have more than one reader. Email reads as email. Ephemeral sessions don't remember. Untrusted turns are told to decline briefly without explaining the plumbing. Running `companion` from a terminal sets none of these, so the section is omitted.
+- **Anonymous turns don't load spokes.** Spoke servers bypass the gateway, so the gateway-built anonymous deny list never covered them. Under `dontAsk` they were refused but still visible. The wrapper now leaves `spoke-servers.json` out unless trust is `owner` or unset (terminal use).
 
 **XMPP-specific notes:**
 
 - Connects directly to the address you give it — **no SRV lookups.** This is intentional so that a Tailscale Serve TCP-passthrough endpoint (`tailscale serve --tcp=5222 ...`, *not* `--tls-terminated-tcp`) just works without DNS gymnastics.
 - Currently accepts the server's TLS cert without verification. The architectural reason is documented in the header comment of `packages/companion-core/src/channels/xmpp/connector.rs`; the short version is that `tokio-xmpp` 5's shipped connector hardcodes its rustls config with no override hook, and our chat infra presents a self-signed cert behind Tailscale. When real certs land (e.g. ACME-issued or Tailscale-issued certs for chat), a `tlsVerify` option will land alongside the verified branch in the same commit.
-- `mentionOnly = true` is the **default** for XMPP (inverted from Telegram's default of `false`), because high-volume household MUCs would otherwise burn tokens on every message that drifts past.
+- `mentionOnly = true` is the **default** for XMPP because high-volume household MUCs would otherwise burn tokens on every message that drifts past.
 - MUC support is wired in the module options (`mucRooms`) but the actual join is deferred to a later phase. The daemon currently logs `MUC join deferred to Phase 5` and skips. When that phase ships, configured rooms activate automatically on the next rebuild — no further config needed.
 - Bare-JID conversation routing means a user gets the same session whether they message you from Conversations on their phone, Gajim on a desktop, or Dino on a different desktop. Resource roaming is handled correctly.
 
@@ -322,7 +309,7 @@ IDs go straight to `claude --model <id>` with no validation on this side — bog
 - **Mention stripping is automatic.** When someone @mentions the bot, the `<@BOT_ID>` tag is stripped from the message before dispatch so the model doesn't see its own ping as the first token. A bare ping (just the mention, nothing else) is dropped.
 - **Bot messages are always dropped.** The adapter ignores all messages with the `bot` flag set, including its own. This is the loop prevention — no self-response, no cross-bot chattering.
 - **Thread messages get their own session.** Discord threads use the thread's channel ID as `conversation_id`, so a thread runs as an independent session parallel to its parent channel.
-- **`mentionOnly = true` is the default** (same as XMPP, inverted from Telegram), because guild channels would otherwise burn tokens on every message.
+- **`mentionOnly = true` is the default** (same as XMPP), because guild channels would otherwise burn tokens on every message.
 - **2000-character message limit.** Discord's API cap is 2000 chars. In single_message mode, responses that exceed the limit during streaming are deleted and resent as multiple messages. In multi_message mode, responses are split at 2000-char boundaries before sending.
 
 **Email-specific notes:**

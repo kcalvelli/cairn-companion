@@ -20,7 +20,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt;
 use tracing::{debug, error, info, warn};
 
-use crate::dispatcher::{Dispatcher, TrustLevel, TurnEvent, TurnRequest};
+use crate::dispatcher::{ChannelContext, Dispatcher, TrustLevel, TurnEvent, TurnRequest};
 use types::*;
 
 // ---------------------------------------------------------------------------
@@ -171,6 +171,11 @@ async fn chat_completions(
         message_text,
         trust: TrustLevel::Anonymous,
         model: None,
+        context: ChannelContext {
+            place: Some("voice assistant (Home Assistant)".into()),
+            sender: None,
+            ephemeral: matches!(state.config.session_policy, SessionPolicy::Ephemeral),
+        },
     };
 
     let created = state.start_time;

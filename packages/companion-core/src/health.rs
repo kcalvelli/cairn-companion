@@ -125,11 +125,11 @@ mod tests {
     #[test]
     fn channel_state_transitions_last_write_wins() {
         let r = HealthRegistry::default();
-        r.set_channel("telegram", ChannelState::Reconnecting, None);
-        r.set_channel("telegram", ChannelState::Connected, None);
+        r.set_channel("xmpp", ChannelState::Reconnecting, None);
+        r.set_channel("xmpp", ChannelState::Connected, None);
         let (channels, _) = r.snapshot();
         assert_eq!(channels.len(), 1);
-        assert_eq!(channels[0], ("telegram".into(), "connected".into(), String::new()));
+        assert_eq!(channels[0], ("xmpp".into(), "connected".into(), String::new()));
     }
 
     #[test]
@@ -155,12 +155,12 @@ mod tests {
     #[test]
     fn channels_sorted_by_name() {
         let r = HealthRegistry::default();
-        r.set_channel("telegram", ChannelState::Connected, None);
+        r.set_channel("xmpp", ChannelState::Connected, None);
         r.set_channel("discord", ChannelState::Connected, None);
         r.set_channel("email", ChannelState::Connected, None);
         let (channels, _) = r.snapshot();
         let names: Vec<&str> = channels.iter().map(|c| c.0.as_str()).collect();
-        assert_eq!(names, ["discord", "email", "telegram"]);
+        assert_eq!(names, ["discord", "email", "xmpp"]);
     }
 
     #[test]

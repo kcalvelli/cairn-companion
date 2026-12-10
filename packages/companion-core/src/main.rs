@@ -117,7 +117,6 @@ async fn main() {
         openai = ?model_config.openai,
         discord = ?model_config.discord,
         email = ?model_config.email,
-        telegram = ?model_config.telegram,
         xmpp = ?model_config.xmpp,
         "model overrides loaded"
     );
@@ -171,25 +170,6 @@ async fn main() {
         }))
     } else {
         info!("OpenAI gateway disabled (COMPANION_GATEWAY_ENABLE != 1)");
-        None
-    };
-
-    // 6b. Start the Telegram channel adapter if enabled via environment.
-    let telegram_shutdown = Arc::new(tokio::sync::Notify::new());
-    let telegram_handle = if let Some(config) = channels::telegram::TelegramConfig::from_env() {
-        info!(
-            allowed_users = config.allowed_users.len(),
-            mention_only = config.mention_only,
-            stream_mode = ?config.stream_mode,
-            "starting Telegram adapter"
-        );
-        let notify = telegram_shutdown.clone();
-        let tg_dispatcher = dispatcher.clone();
-        Some(tokio::spawn(async move {
-            channels::telegram::serve(tg_dispatcher, config, notify).await;
-        }))
-    } else {
-        info!("Telegram adapter disabled (COMPANION_TELEGRAM_ENABLE != 1)");
         None
     };
 
@@ -295,15 +275,11 @@ async fn main() {
 
     // Graceful shutdown: signal adapters to stop, then wait for them.
     shutdown_notify.notify_one();
-    telegram_shutdown.notify_one();
     xmpp_shutdown.notify_one();
     email_shutdown.notify_one();
     discord_shutdown.notify_one();
 
     if let Some(handle) = gateway_handle {
-        let _ = handle.await;
-    }
-    if let Some(handle) = telegram_handle {
         let _ = handle.await;
     }
     if let Some(handle) = xmpp_handle {

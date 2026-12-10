@@ -649,7 +649,7 @@ mod tests {
     #[test]
     fn worst_status_bubbles_up_from_children() {
         let mut parent = Check::new("channels", Status::Ok, "");
-        parent.children.push(Check::new("telegram", Status::Ok, ""));
+        parent.children.push(Check::new("discord", Status::Ok, ""));
         parent.children.push(Check::new("email", Status::Fail, ""));
         assert_eq!(parent.worst(), Status::Fail);
     }
@@ -706,7 +706,7 @@ WORKSPACE=foo";
         let mut parent = Check::new("channels", Status::Ok, "1 enabled");
         parent
             .children
-            .push(Check::new("telegram", Status::Ok, "connected").field("state", "connected"));
+            .push(Check::new("discord", Status::Ok, "connected").field("state", "connected"));
         let v = serde_json::to_value(&parent).unwrap();
         assert_eq!(v["id"], "channels");
         assert_eq!(v["status"], "ok");

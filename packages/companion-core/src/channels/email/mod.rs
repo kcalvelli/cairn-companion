@@ -36,7 +36,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tracing::{debug, error, info, warn};
 
-use crate::dispatcher::{Dispatcher, TrustLevel, TurnEvent, TurnRequest};
+use crate::dispatcher::{ChannelContext, Dispatcher, TrustLevel, TurnEvent, TurnRequest};
 use crate::health::ChannelState;
 
 use self::parse::ParsedMessage;
@@ -254,6 +254,11 @@ async fn handle_message(
         message_text: stripped_body,
         trust,
         model: None,
+        context: ChannelContext {
+            place: Some(format!("email thread, subject \"{}\"", parsed.subject)),
+            sender: Some(parsed.from_address.clone()),
+            ephemeral: false,
+        },
     };
 
     let mut rx = dispatcher.dispatch(turn_req).await;

@@ -20,7 +20,6 @@ pub struct ModelConfig {
     pub openai: Option<String>,
     pub discord: Option<String>,
     pub email: Option<String>,
-    pub telegram: Option<String>,
     pub xmpp: Option<String>,
 }
 
@@ -32,7 +31,6 @@ impl ModelConfig {
             openai: read_env("COMPANION_MODEL_OPENAI"),
             discord: read_env("COMPANION_MODEL_DISCORD"),
             email: read_env("COMPANION_MODEL_EMAIL"),
-            telegram: read_env("COMPANION_MODEL_TELEGRAM"),
             xmpp: read_env("COMPANION_MODEL_XMPP"),
         }
     }
@@ -51,7 +49,6 @@ impl ModelConfig {
             "openai" => self.openai.as_deref(),
             "discord" => self.discord.as_deref(),
             "email" => self.email.as_deref(),
-            "telegram" => self.telegram.as_deref(),
             "xmpp" => self.xmpp.as_deref(),
             _ => None,
         };
@@ -80,7 +77,6 @@ mod tests {
                 "openai" => c.openai = Some((*model).into()),
                 "discord" => c.discord = Some((*model).into()),
                 "email" => c.email = Some((*model).into()),
-                "telegram" => c.telegram = Some((*model).into()),
                 "xmpp" => c.xmpp = Some((*model).into()),
                 other => panic!("unknown surface id in test fixture: {other}"),
             }
@@ -91,7 +87,7 @@ mod tests {
     #[test]
     fn nothing_set_returns_none_for_every_surface() {
         let c = ModelConfig::default();
-        for s in ["openai", "discord", "email", "telegram", "xmpp", "dbus", "what"] {
+        for s in ["openai", "discord", "email", "xmpp", "dbus", "what"] {
             assert_eq!(c.for_surface(s), None, "surface {s} should resolve to None");
         }
     }
@@ -99,7 +95,7 @@ mod tests {
     #[test]
     fn default_only_applies_to_every_surface_including_unknowns() {
         let c = cfg(Some("haiku"), &[]);
-        for s in ["openai", "discord", "email", "telegram", "xmpp", "dbus", "what"] {
+        for s in ["openai", "discord", "email", "xmpp", "dbus", "what"] {
             assert_eq!(
                 c.for_surface(s).as_deref(),
                 Some("haiku"),
@@ -112,7 +108,7 @@ mod tests {
     fn per_surface_only_isolates_to_that_surface() {
         let c = cfg(None, &[("email", "haiku")]);
         assert_eq!(c.for_surface("email").as_deref(), Some("haiku"));
-        for s in ["openai", "discord", "telegram", "xmpp", "dbus"] {
+        for s in ["openai", "discord", "xmpp", "dbus"] {
             assert_eq!(c.for_surface(s), None, "surface {s} should not pick up email's override");
         }
     }
@@ -143,13 +139,11 @@ mod tests {
             ("openai", "M1"),
             ("discord", "M2"),
             ("email", "M3"),
-            ("telegram", "M4"),
             ("xmpp", "M5"),
         ]);
         assert_eq!(c.for_surface("openai").as_deref(), Some("M1"));
         assert_eq!(c.for_surface("discord").as_deref(), Some("M2"));
         assert_eq!(c.for_surface("email").as_deref(), Some("M3"));
-        assert_eq!(c.for_surface("telegram").as_deref(), Some("M4"));
         assert_eq!(c.for_surface("xmpp").as_deref(), Some("M5"));
     }
 }
