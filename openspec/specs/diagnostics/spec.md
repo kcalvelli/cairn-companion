@@ -85,7 +85,7 @@ failure to read sessions SHALL be reported as `FAIL`.
 ### Requirement: Channel adapter state check
 
 The daemon SHALL expose, over D-Bus, the connection state of every
-enabled channel adapter (Telegram, XMPP, email, Discord). The `doctor`
+enabled channel adapter (XMPP, email, Discord). The `doctor`
 command SHALL report each enabled channel's state as one of `connected`,
 `reconnecting`, or `down`, including the last error string when not
 connected. Channels that are not enabled SHALL NOT appear in the report.
