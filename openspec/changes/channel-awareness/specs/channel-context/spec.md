@@ -39,6 +39,20 @@ When a turn carries channel context, the companion's system prompt SHALL include
 - **WHEN** a user runs `companion` directly in a shell
 - **THEN** the system prompt contains no current-channel section
 
+### Requirement: Every message carries a channel header
+
+Each message the daemon hands to the model SHALL begin with a single `[channel: ...]` line giving the surface, the place if known, the trust tier, the sender if known (marked unverified), and whether the session is ephemeral. This holds on resumed sessions, whose system prompt Claude Code does not refresh.
+
+#### Scenario: Resumed session from before this change
+
+- **WHEN** a Discord DM resumes a session created before channel context existed
+- **THEN** the model still sees `[channel: discord · direct message · owner · from <user> (unverified)]` as the first line of the message
+
+#### Scenario: Different speakers in one group room
+
+- **WHEN** two members of the same MUC address the companion one after the other in a single session
+- **THEN** each message's header names that message's sender, not the first speaker's
+
 ### Requirement: Untrusted sender labels are sanitized
 
 Place and sender values SHALL be stripped of control characters and line breaks, capped in length, and presented as unverified, so a display name cannot inject structure into the system prompt.

@@ -38,6 +38,10 @@ The wrapper turns them into a `## Current channel` section and appends it to `$P
 - *Prefixing the message text.* It gets saved into the resumed transcript and re-read every turn, and it mixes metadata with what the user actually said.
 - *Building the block in Rust and passing it as one variable.* It works, but then the guidance text lives in the daemon while the rest of the prompt lives in the wrapper. Keeping it in the wrapper keeps all system-prompt composition in one place.
 
+### 1a. Also add a header to every message (added after the first deploy)
+
+The first live test showed that Claude Code 2.1.340 keeps a session's original system prompt on `--resume` and ignores a new `--append-system-prompt`. Long-lived sessions, like a Discord DM pinned for months, never saw the section. In a group room the section would freeze on whoever spoke first. So the dispatcher also prepends a one-line `[channel: surface · place · trust · from sender (unverified) · ephemeral]` header to every message. That's the "prefix the message" option this design first rejected. It does end up in the transcript, but it's one line, and the record of who said what is worth having there anyway. The system-prompt section still carries the guidance for fresh sessions and explains the header. A sender can type a fake header further down their own message, so the section says only the first line comes from the daemon. Trust is enforced by permissions regardless.
+
 ### 2. Sanitize in the dispatcher
 
 `ChannelContext::clean()` replaces control characters and line breaks with spaces, collapses runs of whitespace, and truncates to 80 characters at a char boundary, adding `…`. It runs in Rust, where it's unit-tested, before anything reaches the environment. The wrapper also labels sender and place as "unverified, as reported by the channel".

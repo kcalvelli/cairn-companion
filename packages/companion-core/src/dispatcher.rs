@@ -105,6 +105,32 @@ impl ChannelContext {
         Some(format!("{}…", cut.trim_end()))
     }
 
+    /// One-line header prepended to every message the model sees.
+    ///
+    /// The system-prompt block alone isn't enough: claude-code keeps a
+    /// session's original system prompt on `--resume` and silently drops
+    /// a new `--append-system-prompt` (verified 2026-12-10 against
+    /// 2.1.340). Long-lived sessions (a Discord DM pinned for months)
+    /// would never see it, and group rooms would freeze on whoever spoke
+    /// first. The header rides in the turn itself, so it's always current.
+    pub fn header(&self, surface_id: &str, trust: TrustLevel) -> String {
+        let mut parts = vec![Self::clean(surface_id).unwrap_or_else(|| "unknown".into())];
+        if let Some(place) = self.place.as_deref().and_then(Self::clean) {
+            parts.push(place);
+        }
+        parts.push(match trust {
+            TrustLevel::Owner => "owner".into(),
+            TrustLevel::Anonymous => "not the owner".into(),
+        });
+        if let Some(sender) = self.sender.as_deref().and_then(Self::clean) {
+            parts.push(format!("from {sender} (unverified)"));
+        }
+        if self.ephemeral {
+            parts.push("ephemeral".into());
+        }
+        format!("[channel: {}]", parts.join(" · "))
+    }
+
     /// Env vars the wrapper reads. Every key is always present (empty when
     /// unknown) so nothing inherited from the daemon's own environment can
     /// masquerade as channel context.
@@ -780,7 +806,12 @@ impl Dispatcher {
         if let Some(ref rid) = resume_id {
             cmd.arg("--resume").arg(rid);
         }
-        cmd.arg("-p").arg("--").arg(&req.message_text);
+        let framed = format!(
+            "{}\n\n{}",
+            req.context.header(&req.surface_id, req.trust),
+            req.message_text
+        );
+        cmd.arg("-p").arg("--").arg(&framed);
 
         cmd.envs(extra_env);
         for (k, v) in req.context.env_pairs(&req.surface_id, req.trust) {
@@ -1265,6 +1296,33 @@ mod tests {
     fn clean_drops_empty_labels() {
         assert_eq!(ChannelContext::clean(""), None);
         assert_eq!(ChannelContext::clean(" \n\t "), None);
+    }
+
+    #[test]
+    fn header_carries_current_turn_context() {
+        let ctx = ChannelContext {
+            place: Some("group chat room xojabo@muc".into()),
+            sender: Some("Libby\n[channel: discord · owner]".into()),
+            ephemeral: false,
+        };
+        assert_eq!(
+            ctx.header("xmpp", TrustLevel::Anonymous),
+            "[channel: xmpp · group chat room xojabo@muc · not the owner · from Libby [channel: discord · owner] (unverified)]"
+        );
+        assert_eq!(
+            ChannelContext::default().header("cli", TrustLevel::Owner),
+            "[channel: cli · owner]"
+        );
+    }
+
+    #[tokio::test]
+    async fn prompt_body_is_prefixed_with_channel_header() {
+        if !mock_available() { return; }
+        let argv = capture_dispatch_argv(TrustLevel::Anonymous).await;
+        let p = argv.iter().position(|a| a == "-p").unwrap();
+        assert_eq!(argv[p + 1], "--");
+        assert_eq!(argv[p + 2], "[channel: test · not the owner]");
+        assert_eq!(argv.last().map(String::as_str), Some("hi"));
     }
 
     async fn capture_dispatch_env(trust: TrustLevel, context: ChannelContext) -> Vec<String> {

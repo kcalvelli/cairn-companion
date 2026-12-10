@@ -13,6 +13,8 @@
 - [x] 2.2 Set `COMPANION_SURFACE`, `COMPANION_TRUST`, `COMPANION_PLACE`, `COMPANION_SENDER` and `COMPANION_EPHEMERAL` on the subprocess. Add an `env` mode to `mock_companion.sh` and a dispatcher test that checks the variables come through sanitized, for both owner and anonymous turns.
 - [x] 2.3 Fill in context at every `TurnRequest` site: Discord DM and guild, XMPP DM and MUC, email, the gateway (ephemeral derived from session policy), and D-Bus (default). Verify `cargo build` and `cargo test` pass.
 
+- [x] 2.4 Start every message with a `[channel: …]` header, because `--resume` keeps the original system prompt (verified live on mini, claude-code 2.1.340). Verify with `header_carries_current_turn_context` and `prompt_body_is_prefixed_with_channel_header`.
+
 ## 3. Wrapper
 
 - [x] 3.1 In `packages/companion/default.nix`, append a `## Current channel` block to `$PERSONA` when `COMPANION_SURFACE` is set: surface, trust, unverified place and sender, per-surface guidance, the ephemeral line, and the anonymous-trust line. No character voice. Verify by building the wrapper and running it with a fake `claude` that prints its args: the block is there with the variables set and absent without them.
